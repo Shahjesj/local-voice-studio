@@ -1,0 +1,18 @@
+# Local Voice Studio — core dependencies (Python 3.10+)
+kokoro-onnx>=0.4.0
+onnxruntime>=1.20
+soundfile>=0.12
+numpy>=1.26
+customtkinter>=6.0
+faster-whisper>=1.0
+pypdf>=4.0
+ebooklib>=0.18
+beautifulsoup4>=4.12
+
+# Microphone dictation (optional — file dictation works without it)
+# sounddevice>=0.4
+
+# Tests only (not needed to run the app)
+pytest>=8.0
+Pillow>=10.0
+mss>=9.0  # screenshot script only (docs/take_screenshot.py)

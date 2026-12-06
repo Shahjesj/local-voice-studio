@@ -1,0 +1,30 @@
+{
+  "title": "The Lighthouse Keeper",
+  "author": "Unknown author",
+  "chapters": [
+    {
+      "number": 1,
+      "title": "Chapter One \u2014 The Last Light",
+      "voice": "af_heart",
+      "words": 83,
+      "duration_seconds": 24.45,
+      "file": "01 - Chapter_1_Chapter_One___The_Last_Light.mp3"
+    },
+    {
+      "number": 2,
+      "title": "Chapter Two \u2014 The Storm",
+      "voice": "am_adam",
+      "words": 79,
+      "duration_seconds": 23.23,
+      "file": "02 - Chapter_2_Chapter_Two___The_Storm.mp3"
+    }
+  ],
+  "files": [
+    "01 - Chapter_1_Chapter_One___The_Last_Light.mp3",
+    "02 - Chapter_2_Chapter_Two___The_Storm.mp3"
+  ],
+  "combined_file": "00 - Full Audiobook.mp3",
+  "total_duration_seconds": 48.68,
+  "total_words": 162,
+  "format": "mp3"
+}

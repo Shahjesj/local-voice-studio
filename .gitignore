@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+*.db
+.pytest_cache/
+.DS_Store
+.ipynb_checkpoints/
+models/
+*.mp3
+*.wav
+!samples/*.wav
+!samples/*.mp3
+dist/
+build/
