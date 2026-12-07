@@ -1,20 +1,38 @@
-# Local Voice Studio
+# Local Voice Studio v2
 
 > **Public portfolio project** — built by [Shakhar Deb](https://github.com/Shahjesj), Python developer (MCA, IGNOU).
-> A free, fully-local voice workstation: text-to-speech, transcription, dictation, audiobooks, video dubbing and voice design — all on your own computer. No cloud, no account, no API key, no uploads.
+> A free, fully-local voice workstation: text-to-speech, **true voice cloning**, transcription, dictation, audiobooks, video dubbing and voice design — all on your own computer. No cloud, no account, no API key, no uploads.
 
 ![Local Voice Studio UI](docs/screenshot.png)
 
-## What it does — all six tools, in one app
+## What it does — all seven tools, in one app
 
 | Tool | What it does |
 |---|---|
-| **Text-to-Speech** | Kokoro-82M neural TTS, 18 voices (US/UK English, Hindi, Japanese, Mandarin, Spanish, French), speed / pitch / volume, **Preview voice button — hear a voice before you select it**, save WAV / MP3 |
+| **Text-to-Speech** | Kokoro-82M neural TTS, 18 voices (US/UK English, Hindi, Japanese, Mandarin, Spanish, French), speed / pitch / volume, **pre-installed voice previews — hear a voice instantly, no generation wait**, save WAV / MP3. Cloned voices can be picked here too. |
+| **Voice Cloning** | **True zero-shot cloning (Coqui XTTS v2, local).** Record 6–30s of clear speech, name the voice, and it speaks any text in that voice. Clones are saved and reusable in TTS, Audiobook and Dubbing. |
 | **Transcribe** | faster-whisper (tiny/base, local) — upload audio or video, get text + SRT / VTT subtitles with timings |
 | **Dictate** | Record from your microphone, or dictate from an audio file (file dictation always works; mic needs a microphone + `sounddevice`) |
-| **Audiobook** | Load .txt / .md / .pdf / .epub, split into chapters, a different voice per chapter, export chapter MP3s + combined audiobook + metadata / playlist |
-| **Video Dubbing** | Upload a video — it transcribes the speech, re-voices it in your chosen voice, fits it to the original timing, and muxes it back onto the video as a dubbed MP4 |
+| **Audiobook** | Load .txt / .md / .pdf / .epub, split into chapters, a different voice per chapter (including a cloned voice), export chapter MP3s + combined audiobook + metadata / playlist |
+| **Video Dubbing** | Upload a video — it transcribes the speech, re-voices it in your chosen voice (including a cloned voice), fits it to the original timing, and muxes it back onto the video as a dubbed MP4 |
 | **Voice Design** | Build a named voice preset from a base voice + speed / pitch / tone, save it, and use it anywhere in the app |
+
+## Voice cloning — how it works (honest)
+
+- **Model:** Coqui XTTS v2 (`tts_models/multilingual/multi-dataset/xtts_v2`), 17 languages, 24 kHz output. It is the only widely-used open model that does zero-shot cloning (no training — just a reference clip) and runs on CPU.
+- **Reference:** 6–30 seconds of clear, single-speaker speech (a phone recording works). The model only uses the first ~12 seconds for its speaker embedding, so longer clips don't help much — clean audio matters more than length. References shorter than 3 seconds are rejected.
+- **Install:** cloning is optional and heavy. Core app: `./run.sh`. Cloning adds PyTorch + coqui-tts (~2–3 GB of packages) and the ~2.1 GB XTTS v2 model, downloaded once on first use:
+  ```bash
+  pip install torch --index-url https://download.pytorch.org/whl/cpu
+  pip install -r requirements-cloning.txt
+  ```
+  Without those packages, the clone commands fail with a clear message telling you how to install them — the other six tools keep working.
+- **Speed (measured, CPU):** first load ~50 s, then ~40 s per sentence on a 4-core CPU — slower on a weak laptop, much faster with a GPU (pass the CUDA torch index URL instead if you have one). Cloning a voice itself is instant — there is no training, the reference is just stored.
+- **Low-memory mode:** the normal fp32 load peaks around 3.5 GB RAM. If the box has under ~3 GB free, the engine loads the same model in bfloat16 instead (built on the `meta` device, checkpoint streamed in with `mmap`, ~2.9 GB peak measured) — same voice, a little slower. Force it with `VOICE_STUDIO_LOW_MEMORY=1`, force fp32 with `=0`. CPU GroupNorm/LayerNorm and the HiFi-GAN decoder run in fp32 inside the bf16 load, because their CPU kernels have no bf16 path.
+- **Dependency note:** `requirements-cloning.txt` pins `transformers>=4.57,<5` — coqui-tts 0.28's GPT inference wrapper uses the old `past_key_values` generate API, which transformers 5.x removed. It also pins `torchaudio` to match torch (coqui-tts does not pull it in) and `torchcodec`, which torch 2.9 needs for audio IO.
+- **Licence:** XTTS v2 weights are under the Coqui Public Model Licence — **non-commercial use only** (model and outputs). The code of this app is the author's own; the model licence is the model's.
+- **Ethics:** only clone voices you have the right to clone — your own voice, or a synthetic reference generated by this app. The samples in `samples/cloned/` use Kokoro voices as references and are labelled as such. Never clone a real person without their consent.
+- **Quality (measured):** the clone captures timbre and speaking style, not perfect identity. Verified on the shipped samples by median pitch — Adam clone 110 Hz vs its 114 Hz reference (other voice: 206 Hz), Bella clone 208 Hz vs its 206 Hz reference (other voice: 114 Hz). It is best in English; very noisy references, music, or multiple speakers in the reference all make it worse. Note: spectral centroid is a poor check here — the Bella clone's centroid (1529 Hz mid-window) looked closer to the male reference than to its breathy Kokoro reference (4364 Hz), while its pitch matched at 208 vs 206 Hz; the test suite asserts on pitch for that reason.
 
 ## How this one-ups the inspiration
 
@@ -22,10 +40,10 @@ This app was inspired by the trending **VoiceStudio** project (a local ElevenLab
 
 What it does differently / better for a real user:
 
-- **One app, one install, six tools** — TTS, transcription, dictation, audiobook, dubbing and voice design in a single window with one consistent UI, instead of separate tools.
-- **Hear before you pick** — every voice has a one-click preview, so you never generate a full audiobook in a voice you don't like.
+- **One app, one install, seven tools** — TTS, **true voice cloning**, transcription, dictation, audiobook, dubbing and voice design in a single window with one consistent UI, instead of separate tools.
+- **Hear before you pick — instantly** — every voice has a pre-installed preview WAV bundled with the app, so preview plays the moment you press it, with no generation wait.
 - **Voice-per-chapter audiobooks** — pick a different narrator voice for each chapter, front and centre in the UI.
-- **Honest about cloning** — this app does **voice design (presets), not biometric voice cloning**. It does not claim to clone a real person's voice from a sample. If you need true cloning, that needs a dedicated cloning model, which this app does not ship.
+- **True cloning, honestly labelled** — v2 clones a voice from a 6–30s reference with XTTS v2 (see the cloning section above), and says plainly what it is and isn't. Voice Design presets are still there for quick tweaks without the heavy cloning install.
 - **Simpler install** — `./run.sh` / `run.bat`, model downloads once, then fully offline.
 
 ## Run it in 2 minutes
@@ -45,8 +63,16 @@ Or run the parts from the command line:
 # Text to speech
 python -m voice_studio.cli tts --text "Hello world" --voice af_heart --output hello.wav
 
-# Hear a voice before selecting it
+# Hear a voice before selecting it (pre-installed previews, instant)
 python -m voice_studio.cli preview-voice --voice bf_emma
+
+# Voice cloning (needs the cloning install above)
+python -m voice_studio.cli clone add --name "My Narrator" --reference my-voice.wav --language en
+python -m voice_studio.cli clone list
+python -m voice_studio.cli clone-speak --clone "My Narrator" --text "Hello, this is my cloned voice." --output cloned.wav
+python -m voice_studio.cli tts --clone "My Narrator" --text "Any text, in my voice." --output out.wav
+python -m voice_studio.cli audiobook --input book.md --output audiobook --clone "My Narrator" --format mp3
+python -m voice_studio.cli dub video.mp4 --output dubbed.mp4 --clone "My Narrator"
 
 # Transcribe audio/video (text + subtitles)
 python -m voice_studio.cli transcribe talk.mp3 --model tiny --srt talk.srt --vtt talk.vtt --txt talk.txt
@@ -73,6 +99,10 @@ python -m voice_studio.cli tts --preset "Warm Narrator" --text "Once upon a time
 - `samples/tts-sample-transcript.txt` — Whisper's transcription of that same file, heard back almost word-perfect.
 - `samples/audiobook/` — *The Lighthouse Keeper*, 2 chapters, 49 s total, chapter 1 in Heart, chapter 2 in Adam, chapter MP3s + full audiobook + `audiobook.json` + playlist.
 - `samples/dubbed-video.mp4` — an 8.0 s test video re-voiced in Emma (British), same length as the original.
+- `samples/cloned/` — **true voice cloning samples (XTTS v2, bf16 low-memory load — verified 2026-12-06)**. References are synthetic Kokoro voices, clearly labelled — no real person's voice was cloned. Both speak the same new text (*"The lighthouse keeper had watched the sea for eleven years…"*):
+  - `male-clone.wav` — 8.4 s, RMS 0.124, median F0 110 Hz, cloned from an 11.4 s Kokoro Adam reference (F0 114 Hz)
+  - `female-clone.wav` — 8.6 s, RMS 0.147, median F0 208 Hz, cloned from a 12.7 s Kokoro Bella reference (F0 206 Hz)
+  - `references/` — the reference recordings the clones were made from
 
 ## Tech
 
@@ -80,19 +110,20 @@ python -m voice_studio.cli tts --preset "Warm Narrator" --text "Once upon a time
 |---|---|
 | **Python** | Whole app — CustomTkinter GUI, CLI, tests |
 | **Kokoro-82M / kokoro-onnx** | Neural TTS, onnxruntime on CPU |
+| **Coqui XTTS v2 / coqui-tts + PyTorch** | True zero-shot voice cloning from a 6–30s reference (optional install) |
 | **faster-whisper** | Local transcription / dictation (tiny/base) |
-| **ffmpeg** | Audio extraction, MP3 encoding, video muxing |
+| **ffmpeg** | Audio extraction, MP3 encoding, video muxing, reference normalisation |
 | **CustomTkinter** | Dark premium GUI, one violet accent |
-| **pytest** | 15 tests, including a real TTS → Whisper round-trip |
+| **pytest** | 32 tests, including a real TTS → Whisper round-trip and a real XTTS clone end-to-end (gated: `VOICE_STUDIO_REAL_CLONE=1`) |
 
 ## Honest limitations
 
-- **No true voice cloning.** Voice Design makes presets from Kokoro's built-in voices — it cannot copy a real person's voice from a recording.
+- **Cloning is slow on CPU and non-commercial.** XTTS v2 takes ~40 s per sentence on CPU after a ~50 s first load, ~2.9 GB peak RAM in bf16 low-memory mode (~4 GB fp32); its weights are CPML (non-commercial use only). The clone captures timbre/style, not a perfect identity — noisy or multi-speaker references make it worse.
 - **Dubbing is sentence-level, not lip-perfect.** Dubbed speech is fitted to the original segment timing, so a very different language or speaking speed can sound rushed or slow. Lip-sync is not frame-accurate.
 - **Microphone dictation needs a microphone** (and `sounddevice`). In a headless server there is usually no mic — file dictation is the reliable path there.
-- **CPU-bound.** Generation runs at roughly real-time on a modern laptop; there is no GPU use.
+- **CPU-bound.** Generation runs at roughly real-time on a modern laptop; there is no GPU use unless you install CUDA torch.
 - **Transcription quirk fixed in code:** faster-whisper 1.2.1 passes an argument newer PyAV removed, so this app decodes audio with ffmpeg to a NumPy array and passes that to Whisper instead of a file path. See `voice_studio/transcribe.py`.
-- Pitch shift is a simple resampling effect — large shifts (±12 st) sound artificial; speed is native to the model and sounds natural.
+- Pitch shift is a granular resample + overlap-add effect (measured: +12 st on a 220 Hz tone reads 453 Hz, −12 st reads 108 Hz) — large shifts sound artificial; speed is native to the model and sounds natural. Cloned voices get the same speed/pitch controls (GUI sliders, `clone-speak --speed/--pitch`).
 
 ## Folder structure
 
@@ -100,6 +131,9 @@ python -m voice_studio.cli tts --preset "Warm Narrator" --text "Once upon a time
 voice_studio/
   tts.py          Kokoro engine, pitch/volume, fit-to-duration
   voices.py       18 curated voices + per-language preview text
+  previews.py     pre-installed voice previews (bundled WAVs, instant play)
+  previews/       bundled preview WAVs, one per voice
+  cloning.py      true voice cloning (XTTS v2) + clone store
   chunking.py     text splitting for TTS
   audio.py        WAV/MP3 save, RMS, playback
   transcribe.py   faster-whisper, SRT/VTT export
@@ -109,10 +143,12 @@ voice_studio/
   dubbing.py      extract -> transcribe -> re-voice -> mux
   presets.py      voice design presets (JSON store)
   cli.py          full command-line interface
-  gui.py          CustomTkinter app (6 tools, one window)
-tests/            15 pytest tests
+  gui.py          CustomTkinter app (7 tools, one window)
+tests/            32 pytest tests (test_studio.py + test_cloning.py)
 samples/          real generated samples (see above)
+scripts/          generate_previews.py (build-time preview generation)
 docs/             screenshot + screenshot script
+requirements-cloning.txt   optional cloning deps (torch + coqui-tts)
 ```
 
 ## Security

@@ -1,8 +1,9 @@
 """Take a screenshot of the Local Voice Studio GUI under Xvfb.
 
-Usage:  xvfb-run -a .venv/bin/python docs/take_screenshot.py [output.png]
-Opens the GUI, waits for layout to settle, captures the screen
-with mss while the app is still alive.
+Usage:  xvfb-run -a .venv/bin/python docs/take_screenshot.py [output.png] [page]
+Opens the GUI, switches to the given page (default TTS), waits
+for layout to settle, captures the screen with mss while the app
+is still alive.
 """
 
 import sys
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "screenshot.png"
+PAGE = sys.argv[2] if len(sys.argv) > 2 else "TTS"
 
 
 def capture(out: Path) -> bool:
@@ -34,6 +36,8 @@ def main() -> int:
     from voice_studio.gui import StudioApp
 
     app = StudioApp()
+    if PAGE != "TTS":
+        app.show_page(PAGE)
 
     def shot():
         time.sleep(1.2)

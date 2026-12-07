@@ -1,0 +1,21 @@
+# Local Voice Studio — voice cloning dependencies (optional, big download)
+# Install only if you want true voice cloning (XTTS v2):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   pip install -r requirements-cloning.txt
+# The ~2.1 GB XTTS v2 model then downloads once on first use.
+# CPU-only torch is the default here; use the CUDA index URL instead
+# if you have an NVIDIA GPU and want much faster cloning.
+#
+# Pins that matter (verified 2026-12-06, Python 3.12):
+# - torchaudio must match torch (2.9.1 here); coqui-tts does not pull
+#   it in on its own. torchcodec is required by torch 2.9 audio IO.
+# - transformers < 5: coqui-tts 0.28's GPT inference wrapper uses the
+#   old past_key_values generate API, which transformers 5.x removed
+#   (AttributeError: 'NoneType' object has no attribute
+#   'get_seq_length'). transformers 4.57.6 works.
+torch>=2.5
+torchaudio==2.9.1
+torchcodec==0.9.1
+coqui-tts>=0.25
+transformers>=4.57,<5
+six

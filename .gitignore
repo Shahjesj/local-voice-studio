@@ -12,5 +12,8 @@ models/
 *.wav
 !samples/*.wav
 !samples/*.mp3
+!samples/cloned/*.wav
+!samples/cloned/references/*.wav
+!voice_studio/previews/*.wav
 dist/
 build/

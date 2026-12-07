@@ -50,6 +50,41 @@ def duration_seconds(samples: np.ndarray, sample_rate: int) -> float:
     return len(samples) / sample_rate if sample_rate else 0.0
 
 
+def median_f0(samples: np.ndarray, sample_rate: int) -> float:
+    """Median fundamental frequency (Hz) of voiced speech, by autocorrelation.
+
+    Plain numpy — no librosa needed. Used to check a cloned voice
+    actually sounds like its reference (pitch is the strongest
+    male/female voice cue; spectral centroid is not reliable for
+    this — it mostly tracks fricative energy and the vocoder's
+    high-frequency rolloff, so a good female clone can score a
+    lower centroid than its breathy reference). Returns 0.0 if no
+    voiced frames are found.
+    """
+    a = np.asarray(samples, dtype=np.float64).reshape(-1)
+    if a.size < 4096 or sample_rate <= 0:
+        return 0.0
+    frame = 2048
+    hop = 512
+    min_lag = max(1, int(sample_rate / 500))  # 500 Hz ceiling
+    max_lag = int(sample_rate / 50)  # 50 Hz floor
+    pitches = []
+    for start in range(0, len(a) - frame, hop):
+        seg = a[start:start + frame].copy()
+        seg -= seg.mean()
+        if float(np.sqrt(np.mean(seg ** 2))) < 0.01:
+            continue  # silence
+        corr = np.correlate(seg, seg, mode="full")[frame - 1:]
+        corr /= max(corr[0], 1e-12)
+        if corr[0] <= 0:
+            continue
+        lag = int(np.argmax(corr[min_lag:max_lag + 1])) + min_lag
+        if corr[lag] < 0.3:
+            continue  # unvoiced / noisy frame
+        pitches.append(sample_rate / lag)
+    return float(np.median(pitches)) if pitches else 0.0
+
+
 def play_file(path) -> bool:
     """Play an audio file with ffplay if available; False if not."""
     try:

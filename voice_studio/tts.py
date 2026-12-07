@@ -28,6 +28,11 @@ MODEL_FILE = "kokoro-v1.0.onnx"
 VOICES_FILE = "voices-v1.0.bin"
 SAMPLE_RATE = 24000
 
+# espeak-ng (used by kokoro-onnx's tokenizer) does not know the
+# ISO code "zh" for Mandarin — it wants "cmn". Map here, at the
+# kokoro call only, so the rest of the app keeps using "zh".
+ESPEAK_LANG_MAP = {"zh": "cmn"}
+
 
 def default_model_dir() -> Path:
     env = os.environ.get("VOICE_STUDIO_MODEL_DIR")
@@ -57,11 +62,43 @@ def _download(url: str, dest: Path, progress_cb=None) -> None:
     tmp.replace(dest)
 
 
-def pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
-    """Simple pitch shift: resample, then stretch back to original length.
+def _granular_stretch(samples: np.ndarray, target_len: int) -> np.ndarray:
+    """Time-stretch by granular overlap-add (Hann grains, hop W/4).
 
-    Good for small shifts (±6 semitones); larger shifts sound more
-    artificial. This is an offline effect, not a studio corrector.
+    Stretches without changing pitch: grains keep their waveform,
+    only their spacing changes. Crude (no waveform-similarity
+    search), so it sounds slightly phasey on large stretches — good
+    enough for a small pitch knob, not a studio corrector.
+    """
+    x = np.asarray(samples, dtype=np.float64)
+    if len(x) < 2 or target_len <= 0:
+        return np.asarray(samples, dtype=np.float32)
+    window = 1024
+    hop_in = window // 4
+    ratio = target_len / len(x)
+    hop_out = max(1, int(round(hop_in * ratio)))
+    out = np.zeros(target_len + window, dtype=np.float64)
+    env = np.zeros(target_len + window, dtype=np.float64)
+    win = np.hanning(window)
+    pos_out = 0
+    pos_in = 0
+    while pos_in + window <= len(x) and pos_out + window <= len(out):
+        out[pos_out:pos_out + window] += x[pos_in:pos_in + window] * win
+        env[pos_out:pos_out + window] += win
+        pos_out += hop_out
+        pos_in += hop_in
+    nz = env > 1e-6
+    out[nz] /= env[nz]
+    return out[:target_len].astype(np.float32)
+
+
+def pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
+    """Pitch shift that keeps the original length.
+
+    Resample to change the pitch (which also changes the duration),
+    then granular-stretch back to the original length. Good for
+    small shifts (±6 semitones); larger shifts sound more artificial.
+    This is an offline effect, not a studio corrector.
     """
     if not semitones:
         return samples
@@ -69,9 +106,10 @@ def pitch_shift(samples: np.ndarray, semitones: float) -> np.ndarray:
     n = len(samples)
     if n < 2:
         return samples
-    pitched_len = max(2, int(n / factor))
-    pitched = np.interp(np.linspace(0, 1, pitched_len), np.linspace(0, 1, n), samples)
-    return np.interp(np.linspace(0, 1, n), np.linspace(0, 1, pitched_len), pitched).astype(np.float32)
+    resampled_len = max(2, int(n / factor))
+    resampled = np.interp(np.linspace(0, 1, resampled_len),
+                          np.linspace(0, 1, n), samples)
+    return _granular_stretch(resampled, n)
 
 
 def apply_volume(samples: np.ndarray, volume: float) -> np.ndarray:
@@ -136,6 +174,7 @@ class TTSEngine:
             raise ValueError("speed must be between 0.5 and 2.0")
         kokoro = self._load()
         lang = lang or voice_lang(voice)
+        lang = ESPEAK_LANG_MAP.get(lang, lang)
         chunks = split_text(text)
         parts: list[np.ndarray] = []
         gap = np.zeros(int(SAMPLE_RATE * 0.15), dtype=np.float32)

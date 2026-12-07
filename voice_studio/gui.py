@@ -16,9 +16,11 @@ import customtkinter as ctk
 from .audio import play_file, rms, save_audio
 from .audiobook import build_audiobook_from_file
 from .book import load_book
+from .cloning import CloneEngine, CloneStore, CloneTTSEngineAdapter
 from .dictate import dictate_file, microphone_available, record_microphone
 from .dubbing import dub_video
 from .presets import PresetStore, VoicePreset
+from .previews import get_preview
 from .transcribe import to_srt, to_vtt, transcribe_file
 from .tts import TTSEngine
 from .voices import VOICES, get_voice, preview_text_for
@@ -47,6 +49,8 @@ class StudioApp(ctk.CTk):
         self.configure(fg_color=BG)
         self.engine = TTSEngine()
         self.presets = PresetStore()
+        self.clones = CloneStore()
+        self.clone_engine = CloneEngine()
         self._player = None
         self._last_audio = None  # (samples, sr, path or None)
         self._last_wav = None
@@ -58,7 +62,7 @@ class StudioApp(ctk.CTk):
         header.pack(fill="x", padx=20, pady=(16, 6))
         ctk.CTkLabel(header, text="●  Local Voice Studio", font=("Segoe UI", 24, "bold"),
                      text_color=TEXT).pack(side="left")
-        ctk.CTkLabel(header, text="  TTS · Transcribe · Dictate · Audiobook · Dubbing · Voice Design",
+        ctk.CTkLabel(header, text="  TTS · Transcribe · Dictate · Audiobook · Dubbing · Voice Design · Voice Cloning",
                      font=("Segoe UI", 12), text_color=MUTED).pack(side="left", pady=(8, 0))
         ctk.CTkLabel(header, text="100% OFFLINE", font=("Segoe UI", 11, "bold"),
                      text_color=ACCENT).pack(side="right")
@@ -70,14 +74,14 @@ class StudioApp(ctk.CTk):
         nav.pack(side="left", fill="y", padx=(0, 12))
         nav.pack_propagate(False)
         self._nav_buttons = {}
-        for name in ["TTS", "Transcribe", "Dictate", "Audiobook", "Dubbing", "Voice Design"]:
+        for name in ["TTS", "Transcribe", "Dictate", "Audiobook", "Dubbing", "Voice Design", "Voice Cloning"]:
             b = ctk.CTkButton(nav, text=name, font=("Segoe UI", 14),
                               fg_color="transparent", hover_color=CARD2,
                               text_color=TEXT, anchor="w", height=44,
                               command=lambda n=name: self.show_page(n))
             b.pack(fill="x", padx=10, pady=4)
             self._nav_buttons[name] = b
-        ctk.CTkLabel(nav, text="Kokoro-82M · Whisper\nNo account · No uploads",
+        ctk.CTkLabel(nav, text="Kokoro-82M · Whisper · XTTS v2\nNo account · No uploads",
                      font=("Segoe UI", 11), text_color=MUTED, justify="left").pack(
                          side="bottom", padx=12, pady=14)
 
@@ -86,6 +90,7 @@ class StudioApp(ctk.CTk):
             ("TTS", self._page_tts), ("Transcribe", self._page_transcribe),
             ("Dictate", self._page_dictate), ("Audiobook", self._page_audiobook),
             ("Dubbing", self._page_dubbing), ("Voice Design", self._page_design),
+            ("Voice Cloning", self._page_clone),
         ]:
             frame = ctk.CTkFrame(body, fg_color=CARD, corner_radius=14)
             builder(frame)
@@ -97,12 +102,43 @@ class StudioApp(ctk.CTk):
         self.status.pack(fill="x", padx=22, pady=(4, 12))
 
     def show_page(self, name):
+        self._refresh_voice_menus()
         for n, f in self.pages.items():
             f.pack_forget()
         self.pages[name].pack(side="left", fill="both", expand=True)
         for n, b in self._nav_buttons.items():
             b.configure(fg_color=ACCENT if n == name else "transparent",
                         text_color="white" if n == name else TEXT)
+
+    def _voice_menu_values(self):
+        """Kokoro voices + saved clones, for the TTS / Audiobook / Dubbing pickers."""
+        values = list(VOICE_LABELS)
+        values += [f"🎙 {c.name} (clone)" for c in self.clones.all()]
+        return values
+
+    def _refresh_voice_menus(self):
+        self.clones.load()
+        values = self._voice_menu_values()
+        for menu in (getattr(self, "tts_voice", None), getattr(self, "ab_voice", None),
+                     getattr(self, "du_voice", None)):
+            if menu is not None:
+                current = menu.get()
+                menu.configure(values=values)
+                if current not in values:
+                    menu.set(values[0])
+        clone_menu = getattr(self, "cl_speak_voice", None)
+        if clone_menu is not None:
+            clone_values = [f"🎙 {c.name} (clone)" for c in self.clones.all()] or ["(no clones yet)"]
+            current = clone_menu.get()
+            clone_menu.configure(values=clone_values)
+            if current not in clone_values:
+                clone_menu.set(clone_values[0])
+
+    def _menu_voice(self, label):
+        """(kind, id): kind is 'kokoro' or 'clone'."""
+        if label.startswith("🎙 ") and label.endswith(" (clone)"):
+            return "clone", label[2:-len(" (clone)")]
+        return "kokoro", self._voice_id(label)
 
     def set_status(self, text):
         self.after(0, lambda: self.status.configure(text=text))
@@ -163,17 +199,17 @@ class StudioApp(ctk.CTk):
         return var
 
     def _preview_voice(self):
-        vid = self._voice_id(self.tts_voice.get())
-        self.set_status(f"Previewing {get_voice(vid).label} …")
+        kind, vid = self._menu_voice(self.tts_voice.get())
+        if kind == "clone":
+            self.set_status("Cloned voices have no instant preview — generate a short line instead.")
+            return
+        label = get_voice(vid).label
+        self.set_status(f"Previewing {label} …")
 
         def work():
             try:
-                samples, sr = self.engine.synthesize(
-                    preview_text_for(vid), voice=vid, speed=1.0)
-                path = Path.home() / ".voice-studio" / "previews" / f"{vid}.wav"
-                from .audio import save_wav
-                save_wav(samples, sr, path)
-                self.set_status(f"Preview: {get_voice(vid).label}")
+                path = get_preview(vid, engine=self.engine)
+                self.set_status(f"Preview: {label} (pre-installed)")
                 play_file(path)
             except Exception as exc:
                 self.set_status(f"Preview failed: {exc}")
@@ -184,21 +220,27 @@ class StudioApp(ctk.CTk):
         if not text:
             messagebox.showwarning("No text", "Type something first.")
             return
-        vid = self._voice_id(self.tts_voice.get())
+        kind, vid = self._menu_voice(self.tts_voice.get())
         self.set_status("Generating audio …")
 
         def work():
             try:
-                samples, sr = self.engine.synthesize(
-                    text, voice=vid, speed=float(self.tts_speed.get()),
-                    pitch_semitones=float(self.tts_pitch.get()),
-                    volume=float(self.tts_vol.get()))
+                if kind == "clone":
+                    clone = self.clones.get(vid)
+                    samples, sr = self.clone_engine.synthesize(text, clone)
+                    voice_desc = f"cloned voice {vid}"
+                else:
+                    samples, sr = self.engine.synthesize(
+                        text, voice=vid, speed=float(self.tts_speed.get()),
+                        pitch_semitones=float(self.tts_pitch.get()),
+                        volume=float(self.tts_vol.get()))
+                    voice_desc = f"voice {vid}"
                 self._last_audio = (samples, sr)
                 path = Path.home() / ".voice-studio" / "last.wav"
                 from .audio import save_wav
                 save_wav(samples, sr, path)
                 self._last_wav = path
-                self.set_status(f"Done — {len(samples) / sr:.1f}s of audio, voice {vid}.")
+                self.set_status(f"Done — {len(samples) / sr:.1f}s of audio, {voice_desc}.")
                 self.after(0, lambda: self.tts_progress.set(1))
             except Exception as exc:
                 self.set_status(f"Generation failed: {exc}")
@@ -337,13 +379,16 @@ class StudioApp(ctk.CTk):
         out = filedialog.askdirectory(title="Choose output folder")
         if not out:
             return
+        kind, vid = self._menu_voice(self.ab_voice.get())
         self.set_status("Generating audiobook …")
 
         def work():
             try:
+                engine = (CloneTTSEngineAdapter(self.clones.get(vid))
+                          if kind == "clone" else self.engine)
                 meta = build_audiobook_from_file(
-                    self._book.source_path, self.engine, out,
-                    default_voice=self._voice_id(self.ab_voice.get()))
+                    self._book.source_path, engine, out,
+                    default_voice=vid if kind == "kokoro" else "af_heart")
                 self.set_status(f"Audiobook done — {len(meta['chapters'])} chapters, "
                                 f"{meta['total_duration_seconds']:.0f}s, in {out}")
             except Exception as exc:
@@ -376,11 +421,14 @@ class StudioApp(ctk.CTk):
         out = filedialog.asksaveasfilename(defaultextension=".mp4", filetypes=[("MP4", "*.mp4")])
         if not out:
             return
+        kind, vid = self._menu_voice(self.du_voice.get())
         self.set_status("Dubbing — transcribing, re-voicing, muxing …")
 
         def work():
             try:
-                r = dub_video(path, out, self.engine, voice=self._voice_id(self.du_voice.get()))
+                engine = (CloneTTSEngineAdapter(self.clones.get(vid))
+                          if kind == "clone" else self.engine)
+                r = dub_video(path, out, engine, voice=vid if kind == "kokoro" else "af_heart")
                 self.after(0, lambda: self.du_out.insert("1.0", f"Saved to {r['output']}\n{r['segments']} segments\n\n{r['transcript']}"))
                 self.set_status(f"Dubbed video saved to {out}")
             except Exception as exc:
@@ -431,6 +479,105 @@ class StudioApp(ctk.CTk):
             self.set_status(f"Preset saved: {name}")
         except Exception as exc:
             messagebox.showerror("Could not save preset", str(exc))
+
+    # -- Voice Cloning page ----------------------------------------------
+    def _page_clone(self, f):
+        ctk.CTkLabel(f, text="Voice Cloning", font=("Segoe UI", 18, "bold"), text_color=TEXT).pack(anchor="w", padx=18, pady=(16, 4))
+        ctk.CTkLabel(f, text="Real zero-shot cloning (XTTS v2, local). Record 6–30s of clear speech, name the voice, and it speaks any text.\nOnly clone voices you have the right to clone — your own voice, or a synthetic reference made in this app.",
+                     font=("Segoe UI", 12), text_color=MUTED, justify="left").pack(anchor="w", padx=18)
+        row = ctk.CTkFrame(f, fg_color="transparent")
+        row.pack(fill="x", padx=18, pady=10)
+        self.cl_ref = ctk.CTkEntry(row, placeholder_text="Reference audio — 6–30s of clear speech (.wav / .mp3)…", fg_color=CARD2)
+        self.cl_ref.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ctk.CTkButton(row, text="Browse", fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                      command=lambda: self.cl_ref.insert(0, filedialog.askopenfilename() or "")).pack(side="left")
+        row2 = ctk.CTkFrame(f, fg_color="transparent")
+        row2.pack(fill="x", padx=18, pady=4)
+        self.cl_name = ctk.CTkEntry(row2, placeholder_text="Clone name, e.g. My Narrator", fg_color=CARD2, width=260)
+        self.cl_name.pack(side="left", padx=(0, 8))
+        self.cl_lang = ctk.CTkOptionMenu(row2, values=["en", "es", "fr", "de", "it", "pt", "hi", "ja", "zh"],
+                                         width=120, fg_color=ACCENT, button_color=ACCENT_HOVER)
+        self.cl_lang.pack(side="left")
+        ctk.CTkButton(row2, text="Create clone", font=("Segoe UI", 13, "bold"), fg_color=ACCENT,
+                      hover_color=ACCENT_HOVER, command=self._do_create_clone).pack(side="left", padx=8)
+        ctk.CTkLabel(f, text="Your clones", font=("Segoe UI", 12), text_color=MUTED).pack(anchor="w", padx=18, pady=(6, 0))
+        self.cl_list = ctk.CTkTextbox(f, height=110, fg_color=CARD2, text_color=TEXT, font=("Segoe UI", 13))
+        self.cl_list.pack(fill="x", padx=18, pady=4)
+        self._refresh_clones()
+        ctk.CTkLabel(f, text="Speak with a clone", font=("Segoe UI", 12), text_color=MUTED).pack(anchor="w", padx=18, pady=(6, 0))
+        self.cl_text = ctk.CTkTextbox(f, height=110, fg_color=CARD2, text_color=TEXT, font=("Segoe UI", 13))
+        self.cl_text.pack(fill="x", padx=18, pady=4)
+        self.cl_text.insert("1.0", "Hello, this is my cloned voice speaking. It learned my voice from just a few seconds of audio, and now it can read anything.")
+        row3 = ctk.CTkFrame(f, fg_color="transparent")
+        row3.pack(fill="x", padx=18, pady=8)
+        self.cl_speak_voice = ctk.CTkOptionMenu(row3, values=[f"🎙 {c.name} (clone)" for c in self.clones.all()] or ["(no clones yet)"], width=260,
+                                                fg_color=ACCENT, button_color=ACCENT_HOVER)
+        self.cl_speak_voice.pack(side="left", padx=(0, 8))
+        ctk.CTkButton(row3, text="▶  Generate with clone", font=("Segoe UI", 13, "bold"),
+                      fg_color=ACCENT, hover_color=ACCENT_HOVER, height=40,
+                      command=self._do_clone_speak).pack(side="left", padx=4)
+        ctk.CTkButton(row3, text="Play", fg_color=CARD2, hover_color=BORDER,
+                      command=lambda: self._play(self._last_wav) if self._last_wav else None).pack(side="left", padx=4)
+        self.cl_speed = self._slider_row(f, "Speed", 0.5, 2.0, 1.0, "1.00×")
+        self.cl_pitch = self._slider_row(f, "Pitch", -12, 12, 0, "+0 st")
+        self.cl_note = ctk.CTkLabel(f, text="First clone generation downloads the ~2.1 GB XTTS v2 model once, then works offline. CPU: ~40s per sentence (plus ~50s first load).",
+                                    font=("Segoe UI", 11), text_color=MUTED)
+        self.cl_note.pack(anchor="w", padx=18, pady=4)
+
+    def _refresh_clones(self):
+        self.clones.load()
+        clones = self.clones.all()
+        text = "\n".join(c.describe() for c in clones) or "No clones yet."
+        if hasattr(self, "cl_list"):
+            self.cl_list.delete("1.0", "end")
+            self.cl_list.insert("1.0", text)
+
+    def _do_create_clone(self):
+        ref = self.cl_ref.get().strip()
+        name = self.cl_name.get().strip()
+        if not ref or not name:
+            messagebox.showwarning("Missing info", "Choose a reference audio and give the clone a name.")
+            return
+        self.set_status(f"Creating clone {name!r} …")
+
+        def work():
+            try:
+                clone = self.clones.add(name=name, reference_source=ref,
+                                        language=self.cl_lang.get())
+                self.after(0, self._refresh_clones)
+                self.after(0, self._refresh_voice_menus)
+                self.set_status(f"Clone saved: {clone.describe()}")
+            except Exception as exc:
+                self.set_status(f"Could not create clone: {exc}")
+        self._run(work)
+
+    def _do_clone_speak(self):
+        label = self.cl_speak_voice.get()
+        if not label.startswith("🎙 "):
+            messagebox.showwarning("Pick a clone", "Create a clone first, then choose it from the menu.")
+            return
+        kind, vid = self._menu_voice(label)
+        text = self.cl_text.get("1.0", "end").strip()
+        if not text:
+            messagebox.showwarning("No text", "Type something for the clone to say.")
+            return
+        self.set_status(f"Generating with cloned voice {vid!r} … (XTTS on CPU is slow, please wait)")
+
+        def work():
+            try:
+                clone = self.clones.get(vid)
+                samples, sr = self.clone_engine.synthesize(
+                    text, clone, speed=float(self.cl_speed.get()),
+                    pitch_semitones=float(self.cl_pitch.get()))
+                self._last_audio = (samples, sr)
+                path = Path.home() / ".voice-studio" / "last-clone.wav"
+                from .audio import save_wav
+                save_wav(samples, sr, path)
+                self._last_wav = path
+                self.set_status(f"Done — {len(samples) / sr:.1f}s in cloned voice {vid}.")
+            except Exception as exc:
+                self.set_status(f"Clone generation failed: {exc}")
+        self._run(work)
 
 
 def main():
